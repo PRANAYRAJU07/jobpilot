@@ -2,7 +2,8 @@ import { NextResponse } from 'next/server';
 
 export async function GET(request: Request) {
     try {
-        const res = await fetch("http://jobpilot_backend:8000/api/applications/debug");
+        const base = process.env.NEXT_PUBLIC_API_URL || "http://jobpilot_backend:8000/api";
+        const res = await fetch(`${base}/applications/debug`);
         if (!res.ok) {
             return NextResponse.json({ error: "Backend error" }, { status: res.status });
         }
