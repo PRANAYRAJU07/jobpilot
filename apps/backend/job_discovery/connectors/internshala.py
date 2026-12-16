@@ -48,7 +48,14 @@ class InternshalaConnector(JobSourceConnector):
 
             title = title_el.get_text(strip=True)
             company_el = card.find(["p", "div", "a"], class_=re.compile(r"company-name|company_name|heading_6"))
-            company = company_el.get_text(strip=True) if company_el else "Internshala Partner Company"
+            if company_el:
+                # Strip nested badge elements like "Actively hiring" before extracting company name
+                for badge in company_el.find_all(class_=re.compile(r"actively-hiring|status")):
+                    badge.decompose()
+                raw_company = company_el.get_text(" ", strip=True)
+                company = re.sub(r"\s*Actively\s+hiring\s*$", "", raw_company, flags=re.IGNORECASE).strip() or "Internshala Partner Company"
+            else:
+                company = "Internshala Partner Company"
 
             loc_el = card.find(["div", "span", "a"], class_=re.compile(r"locations|location_link"))
             location = loc_el.get_text(" ", strip=True) if loc_el else "India / Remote"

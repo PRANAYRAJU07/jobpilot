@@ -45,6 +45,10 @@ class CandidateProfile(Base):
     whatsapp_alerts_enabled = Column(Boolean, nullable=True, default=True)
     fresh_jobs_only = Column(Boolean, nullable=True, default=True)
     max_job_age_hours = Column(Integer, nullable=True, default=72)
+    headline = Column(String, nullable=True)
+    salary_expectation = Column(String, nullable=True)
+    experience_summary = Column(JSONB, nullable=True)
+    excluded_companies = Column(JSONB, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
@@ -139,6 +143,25 @@ class Job(Base):
     is_genuine = Column(Boolean, nullable=True, default=True)
     genuineness_score = Column(Integer, nullable=True, default=100)
     is_fresh = Column(Boolean, nullable=True, default=True)
+    # V3 Normalization & Deduplication columns
+    company_website = Column(String, nullable=True)
+    required_skills = Column(JSONB, nullable=True)
+    preferred_skills = Column(JSONB, nullable=True)
+    city = Column(String, nullable=True)
+    work_mode = Column(String, nullable=True)  # REMOTE, HYBRID, ONSITE
+    experience_min_years = Column(Integer, nullable=True)
+    experience_max_years = Column(Integer, nullable=True)
+    salary_min = Column(Integer, nullable=True)
+    salary_max = Column(Integer, nullable=True)
+    currency = Column(String, nullable=True)
+    salary_text = Column(String, nullable=True)
+    last_verified_at = Column(DateTime, nullable=True)
+    application_deadline = Column(DateTime, nullable=True)
+    source_type = Column(String, nullable=True)
+    canonical_key = Column(String, nullable=True, index=True)
+    duplicate_of_id = Column(UUID(as_uuid=True), nullable=True)
+    provenance = Column(JSONB, nullable=True)
+    is_expired = Column(Boolean, nullable=True, default=False)
 
     requirements = relationship("JobRequirement", back_populates="job")
     applications = relationship("Application", back_populates="job")
@@ -159,9 +182,29 @@ class JobSourceRegistry(Base):
     last_error_at = Column(DateTime, nullable=True)
     last_error = Column(String, nullable=True)
     jobs_found = Column(Integer, default=0)
-    status = Column(String, default="ACTIVE") # ACTIVE, PAUSED, ERROR, BLOCKED, UNSUPPORTED
+    status = Column(String, default="ACTIVE") # ACTIVE, PAUSED, DEGRADED, ERROR, UNAVAILABLE, AUTH_REQUIRED, RATE_LIMITED, DISABLED, BLOCKED, UNSUPPORTED
     country_focus = Column(String, nullable=True)   # e.g., 'India', 'USA', 'Global'
     tags = Column(JSONB, nullable=True)             # e.g., ["fintech", "india", "saas"]
+    consecutive_errors = Column(Integer, default=0)
+    rate_limited_until = Column(DateTime, nullable=True)
+    # V3 Global Source Registry & Health Telemetry
+    category = Column(String, nullable=True, default="ATS_BOARD")
+    website = Column(String, nullable=True)
+    integration_method = Column(String, nullable=True, default="REST_JSON")
+    endpoint_url = Column(String, nullable=True)
+    auth_required = Column(Boolean, default=False)
+    auth_type = Column(String, nullable=True)
+    supported_locations = Column(JSONB, nullable=True)
+    supported_job_types = Column(JSONB, nullable=True)
+    access_restrictions = Column(Text, nullable=True)
+    last_duration_ms = Column(Integer, nullable=True)
+    avg_duration_ms = Column(Integer, nullable=True)
+    total_scans = Column(Integer, default=0)
+    error_count = Column(Integer, default=0)
+    last_http_status = Column(Integer, nullable=True)
+    next_scan_at = Column(DateTime, nullable=True)
+    last_job_discovered_at = Column(DateTime, nullable=True)
+    circuit_open_until = Column(DateTime, nullable=True)
     
     created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
@@ -194,6 +237,10 @@ class Application(Base):
     retry_count = Column(Integer, default=0)
     resume_id = Column(UUID(as_uuid=True), nullable=True)
     daily_limit_policy = Column(String, nullable=True)
+    stage = Column(String, nullable=True, default="APPLIED")  # PREPARING, APPLIED, SCREENING, INTERVIEW, OFFER, REJECTED
+    notes = Column(Text, nullable=True)
+    reminder_at = Column(DateTime, nullable=True)
+    match_score = Column(Integer, nullable=True)
 
     job = relationship("Job", back_populates="applications")
     user = relationship("User")
@@ -399,3 +446,162 @@ class NotificationPreference(Base):
     quiet_hours_start = Column(String, default="22:00")
     quiet_hours_end = Column(String, default="07:00")
     timezone = Column(String, default="Asia/Kolkata")
+
+
+class SavedJob(Base):
+    __tablename__ = "saved_jobs"
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    user_id = Column(UUID(as_uuid=True), ForeignKey("users.id"), nullable=False)
+    job_id = Column(UUID(as_uuid=True), ForeignKey("jobs.id"), nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+    job = relationship("Job")
+    __table_args__ = (
+        UniqueConstraint("user_id", "job_id", name="_user_saved_job_uc"),
+    )
+
+
+class UserJobMatch(Base):
+    __tablename__ = "user_job_matches"
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    user_id = Column(UUID(as_uuid=True), ForeignKey("users.id"), nullable=False, index=True)
+    job_id = Column(UUID(as_uuid=True), ForeignKey("jobs.id"), nullable=False, index=True)
+    relevance_score = Column(Integer, default=0)
+    eligibility_status = Column(String, nullable=True)
+    cross_validation_passed = Column(Boolean, default=False)
+    match_analysis = Column(JSONB, nullable=True)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    __table_args__ = (
+        UniqueConstraint("user_id", "job_id", name="_user_job_match_uc"),
+    )
+
+
+class CompanyRegistry(Base):
+    __tablename__ = "company_registry"
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    name = Column(String, nullable=False, unique=True, index=True)
+    slug = Column(String, nullable=False, unique=True, index=True)
+    domain = Column(String, nullable=True)
+    website = Column(String, nullable=True)
+    career_url = Column(String, nullable=False)
+    sector = Column(String, nullable=True)  # AI, SOFTWARE, CLOUD, FINTECH, SEMICONDUCTOR, STARTUP, INDIA_TECH, ENTERPRISE, RESEARCH
+    hq_country = Column(String, nullable=True)
+    ats_provider = Column(String, nullable=True)  # GREENHOUSE, LEVER, ASHBY, WORKDAY, SMARTRECRUITERS, WORKABLE, RECRUITEE, CUSTOM, etc.
+    ats_slug = Column(String, nullable=True)
+    feed_url = Column(String, nullable=True)
+    github_org = Column(String, nullable=True)
+    integration_status = Column(String, default="CAREER_LINK_ONLY")  # ACTIVE, CAREER_LINK_ONLY, AUTH_REQUIRED, UNAVAILABLE
+    source_id = Column(UUID(as_uuid=True), ForeignKey("job_source_registry.id"), nullable=True)
+    description = Column(Text, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+
+class SourceHealthLog(Base):
+    __tablename__ = "source_health_logs"
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    source_id = Column(UUID(as_uuid=True), ForeignKey("job_source_registry.id"), nullable=False, index=True)
+    status = Column(String, nullable=False)
+    http_status = Column(Integer, nullable=True)
+    duration_ms = Column(Integer, nullable=True)
+    jobs_found = Column(Integer, default=0)
+    new_jobs = Column(Integer, default=0)
+    error_detail = Column(String, nullable=True)
+    scanned_at = Column(DateTime, default=datetime.utcnow)
+
+
+class SavedSearch(Base):
+    __tablename__ = "saved_searches"
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    user_id = Column(UUID(as_uuid=True), ForeignKey("users.id"), nullable=False, index=True)
+    name = Column(String, nullable=False)
+    query = Column(String, nullable=True)
+    filters = Column(JSONB, nullable=True)
+    alert_enabled = Column(Boolean, default=False)
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+
+class SearchHistory(Base):
+    __tablename__ = "search_history"
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    user_id = Column(UUID(as_uuid=True), ForeignKey("users.id"), nullable=False, index=True)
+    query = Column(String, nullable=False)
+    parsed_filters = Column(JSONB, nullable=True)
+    result_count = Column(Integer, default=0)
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+
+class Employee(Base):
+    __tablename__ = "employees"
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    user_id = Column(UUID(as_uuid=True), ForeignKey("users.id"), nullable=True, index=True)  # null for shared public directory, set for user-imported contacts
+    company_id = Column(UUID(as_uuid=True), ForeignKey("company_registry.id"), nullable=True, index=True)
+    company_name = Column(String, nullable=False, index=True)
+    full_name = Column(String, nullable=False)
+    photo_url = Column(String, nullable=True)
+    job_title = Column(String, nullable=True)
+    department = Column(String, nullable=True)
+    skills = Column(JSONB, nullable=True)
+    profile_url = Column(String, nullable=True)
+    company_profile_url = Column(String, nullable=True)
+    location = Column(String, nullable=True)
+    education = Column(String, nullable=True)
+    experience_summary = Column(JSONB, nullable=True)
+    data_source = Column(String, nullable=False, default="USER_PROVIDED")  # GITHUB_PUBLIC, OFFICIAL_TEAM_PAGE, USER_PROVIDED, LICENSED_PROVIDER
+    source_url = Column(String, nullable=True)
+    last_verified_at = Column(DateTime, default=datetime.utcnow)
+    verification_confidence = Column(Float, default=0.7)
+    profile_status = Column(String, default="PUBLICLY_LISTED_UNCONFIRMED")  # VERIFIED_CURRENT, PUBLICLY_LISTED_UNCONFIRMED, FORMER, UNKNOWN
+    public_contact_email = Column(String, nullable=True)  # Only if explicitly public/authorized or user-provided
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+
+class ReferralDraft(Base):
+    __tablename__ = "referral_drafts"
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    user_id = Column(UUID(as_uuid=True), ForeignKey("users.id"), nullable=False, index=True)
+    employee_id = Column(UUID(as_uuid=True), ForeignKey("employees.id"), nullable=False)
+    job_id = Column(UUID(as_uuid=True), ForeignKey("jobs.id"), nullable=True)
+    format_type = Column(String, nullable=False, default="FORMAL_REFERRAL_EMAIL")
+    tone = Column(String, nullable=False, default="PROFESSIONAL")
+    subject = Column(String, nullable=True)
+    body = Column(Text, nullable=False)
+    resume_id = Column(UUID(as_uuid=True), nullable=True)
+    include_job_url = Column(Boolean, default=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+
+class ReferralOutreach(Base):
+    __tablename__ = "referral_outreach"
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    user_id = Column(UUID(as_uuid=True), ForeignKey("users.id"), nullable=False, index=True)
+    employee_id = Column(UUID(as_uuid=True), ForeignKey("employees.id"), nullable=False)
+    job_id = Column(UUID(as_uuid=True), ForeignKey("jobs.id"), nullable=True)
+    draft_id = Column(UUID(as_uuid=True), ForeignKey("referral_drafts.id"), nullable=True)
+    status = Column(String, default="DRAFTED")  # DISCOVERED, SAVED, DRAFTED, READY_TO_SEND, SENT, REPLIED, REFERRAL_RECEIVED, FOLLOW_UP_DUE, CLOSED
+    channel = Column(String, default="LINKEDIN_COPY")  # GMAIL, SMTP, LINKEDIN_COPY, MANUAL
+    recipient_email = Column(String, nullable=True)
+    subject = Column(String, nullable=True)
+    message_body = Column(Text, nullable=True)
+    delivery_status = Column(String, nullable=True)
+    provider_message_id = Column(String, nullable=True)
+    notes = Column(Text, nullable=True)
+    follow_up_at = Column(DateTime, nullable=True)
+    sent_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    employee = relationship("Employee")
+    job = relationship("Job")
+
+
+class ReferralEvent(Base):
+    __tablename__ = "referral_events"
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    outreach_id = Column(UUID(as_uuid=True), ForeignKey("referral_outreach.id"), nullable=False, index=True)
+    previous_status = Column(String, nullable=True)
+    new_status = Column(String, nullable=False)
+    note = Column(String, nullable=True)
+    timestamp = Column(DateTime, default=datetime.utcnow)

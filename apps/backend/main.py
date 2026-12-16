@@ -3,7 +3,7 @@ from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 from database import engine, Base
 import models
-from routers import auth_router, profile_router, document_router, jobs_router, applications_router, ws_router, gmail_router, notifications_router, sources_router
+from routers import auth_router, profile_router, document_router, jobs_router, applications_router, ws_router, gmail_router, notifications_router, sources_router, companies_router, network_router
 from config import settings
 import logging
 import time
@@ -31,6 +31,11 @@ def startup_event():
         try:
             logger.info(f"Connecting to database (attempt {attempt}/15)...")
             Base.metadata.create_all(bind=engine)
+            try:
+                from scripts.migrate_schema import run_migrations
+                run_migrations()
+            except Exception as mig_err:
+                logger.warning(f"Idempotent migration warning: {mig_err}")
             logger.info("Database tables verified/created successfully.")
             break
         except Exception as e:
@@ -100,7 +105,79 @@ app.include_router(applications_router.router)
 app.include_router(gmail_router.router, prefix="/api/gmail", tags=["Gmail"])
 app.include_router(notifications_router.router, prefix="/api/notifications", tags=["Notifications"])
 app.include_router(sources_router.router)
+app.include_router(companies_router.router)
+app.include_router(network_router.router)
 app.include_router(ws_router.router)
+
+
+from fastapi import Depends
+import auth
+from database import get_db
+from sqlalchemy.orm import Session
+
+
+@app.get("/api/activity")
+def get_recent_activity(
+    limit: int = 50,
+    current_user: models.User = Depends(auth.get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Aggregate recent authenticated user events from applications, notifications, and source scans."""
+    items = []
+    notifs = (
+        db.query(models.Notification)
+        .filter(models.Notification.user_id == current_user.id)
+        .order_by(models.Notification.created_at.desc())
+        .limit(25)
+        .all()
+    )
+    for n in notifs:
+        items.append({
+            "id": f"notif-{n.id}",
+            "type": "NOTIFICATION_CREATED",
+            "title": n.title,
+            "summary": n.body,
+            "timestamp": n.created_at.isoformat() if n.created_at else None,
+            "meta": {"category": n.type, "priority": n.priority},
+        })
+
+    app_events = (
+        db.query(models.ApplicationEvent)
+        .join(models.Application, models.ApplicationEvent.application_id == models.Application.id)
+        .filter(models.Application.user_id == current_user.id)
+        .order_by(models.ApplicationEvent.timestamp.desc())
+        .limit(25)
+        .all()
+    )
+    for ev in app_events:
+        items.append({
+            "id": f"app-{ev.id}",
+            "type": "APPLICATION_EVENT",
+            "title": f"Application {ev.new_state}",
+            "summary": ev.reason or f"Transitioned from {ev.previous_state or 'NEW'} to {ev.new_state}",
+            "timestamp": ev.timestamp.isoformat() if ev.timestamp else None,
+            "meta": {"application_id": str(ev.application_id), "state": ev.new_state},
+        })
+
+    sources = (
+        db.query(models.JobSourceRegistry)
+        .filter(models.JobSourceRegistry.last_scan_at.isnot(None))
+        .order_by(models.JobSourceRegistry.last_scan_at.desc())
+        .limit(15)
+        .all()
+    )
+    for src in sources:
+        items.append({
+            "id": f"src-{src.id}",
+            "type": "SOURCE_SCAN",
+            "title": f"Scanned {src.company} ({src.source_type})",
+            "summary": f"Status: {src.status} · {src.jobs_found or 0} jobs discovered" + (f" · {src.last_error[:120]}" if src.last_error else ""),
+            "timestamp": src.last_scan_at.isoformat() if src.last_scan_at else None,
+            "meta": {"status": src.status, "jobs_found": src.jobs_found or 0},
+        })
+
+    items.sort(key=lambda x: x["timestamp"] or "", reverse=True)
+    return items[:limit]
 
 @app.get("/api/health")
 def health_check():

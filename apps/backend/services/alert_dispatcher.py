@@ -331,7 +331,32 @@ class AlertDispatcherService:
                 )
                 if resp.status_code in (200, 201):
                     return {"status": "SENT", "provider": "TWILIO", "apply_url": apply_link}
-                return {"status": "FAILED", "provider": "TWILIO", "error": resp.text[:200]}
+                err_code = None
+                err_msg = resp.text[:250]
+                action_required = None
+                try:
+                    err_json = resp.json()
+                    err_code = err_json.get("code")
+                    err_msg = err_json.get("message") or err_msg
+                except Exception:
+                    pass
+                if err_code == 20003:
+                    action_required = (
+                        "Twilio authentication failed or trial account expired (Error 20003). "
+                        "Upgrade your Twilio account or switch to Meta Cloud API (WHATSAPP_CLOUD_TOKEN) / CallMeBot in .env."
+                    )
+                elif err_code in (21608, 63015):
+                    action_required = (
+                        "Recipient has not joined the Twilio WhatsApp Sandbox. Send the sandbox join code to "
+                        f"{from_wa} or upgrade to a dedicated WhatsApp sender."
+                    )
+                return {
+                    "status": "FAILED",
+                    "provider": "TWILIO",
+                    "error_code": err_code,
+                    "error": err_msg,
+                    "action_required": action_required,
+                }
             except Exception as e:
                 return {"status": "FAILED", "provider": "TWILIO", "error": str(e)}
 

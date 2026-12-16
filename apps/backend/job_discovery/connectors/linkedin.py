@@ -4,6 +4,8 @@ from bs4 import BeautifulSoup
 from datetime import datetime
 from urllib.parse import quote_plus, unquote, urlparse, parse_qs
 import re
+import time
+import random
 
 class LinkedInConnector(JobSourceConnector):
     """
@@ -25,7 +27,16 @@ class LinkedInConnector(JobSourceConnector):
             f"&f_TPR=r259200&sortBy=DD&start=0"
         )
 
-        response = self.client.get(search_url)
+        response = None
+        for attempt in range(3):
+            response = self.client.get(search_url)
+            if response.status_code == 429:
+                retry_after = response.headers.get("Retry-After")
+                wait_s = int(retry_after) if (retry_after and retry_after.isdigit()) else (2 ** attempt) * 3 + random.uniform(0.5, 1.5)
+                if attempt < 2:
+                    time.sleep(min(wait_s, 12))
+                    continue
+            break
         response.raise_for_status()
         soup = BeautifulSoup(response.text, "html.parser")
 
@@ -78,7 +89,8 @@ class LinkedInConnector(JobSourceConnector):
             posted_at = posted_at or datetime.utcnow()
             linkedin_url = href or f"https://www.linkedin.com/jobs/view/{ext_id}"
 
-            # Fetch detail view for full description & external direct career apply URL
+            # Fetch detail view for full description & external direct career apply URL (paced to avoid 429)
+            time.sleep(0.4)
             description, apply_url, emp_type = self._fetch_job_detail(ext_id, linkedin_url, title, company)
 
             normalized_jobs.append({

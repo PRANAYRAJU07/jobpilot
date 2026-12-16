@@ -5,6 +5,7 @@ from datetime import datetime
 from urllib.parse import urljoin
 import json
 import hashlib
+import html
 
 class DirectCareerPageConnector(JobSourceConnector):
     """
@@ -23,7 +24,47 @@ class DirectCareerPageConnector(JobSourceConnector):
         if "myworkdayjobs.com" in (self.career_url or "").lower():
             return self._discover_workday()
 
+        if "atlassian.com/endpoint/careers/listings" in (self.career_url or "").lower() or ext_id.lower() == "atlassian:listings":
+            return self._discover_atlassian()
+
         return self._discover_html_or_jsonld()
+
+    def _discover_atlassian(self) -> List[Dict[str, Any]]:
+        url = self.career_url or "https://www.atlassian.com/endpoint/careers/listings"
+        response = self.client.get(url)
+        response.raise_for_status()
+        listings = response.json()
+        if not isinstance(listings, list):
+            return []
+        normalized = []
+        for item in listings[:150]:
+            lid = str(item.get("id") or "")
+            title = (item.get("title") or "").strip()
+            if not lid or not title:
+                continue
+            locs = item.get("locations") or []
+            loc_str = ", ".join(locs) if isinstance(locs, list) else str(locs or "")
+            apply_url = item.get("applyUrl") or f"https://www.atlassian.com/company/careers/details/{lid}"
+            overview = item.get("overview") or ""
+            resp_txt = item.get("responsibilities") or ""
+            qual_txt = item.get("qualifications") or ""
+            desc = "\n".join(filter(None, [overview, resp_txt, qual_txt])) or f"{title} at Atlassian ({loc_str})"
+            clean_desc = BeautifulSoup(html.unescape(desc), "html.parser").get_text(" ", strip=True)
+            normalized.append({
+                "external_job_id": f"atl_{lid}",
+                "source": "DIRECT_CAREER",
+                "company": "Atlassian",
+                "title": title,
+                "location": loc_str,
+                "url": apply_url,
+                "apply_url": apply_url,
+                "description": clean_desc,
+                "employment_type": "INTERNSHIP" if "intern" in title.lower() else (item.get("type") or "FULL_TIME"),
+                "posted_at": datetime.utcnow(),
+                "is_fresh": True,
+                "raw_jd": item,
+            })
+        return normalized
 
     def _discover_smartrecruiters(self, sr_company: str) -> List[Dict[str, Any]]:
         url = f"https://api.smartrecruiters.com/v1/companies/{sr_company}/postings?limit=100"

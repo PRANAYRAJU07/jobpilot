@@ -1,159 +1,67 @@
 'use client';
 
+import { useState, useMemo } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { sourcesApi, type JobSource } from '@/lib/api/sources';
+import { Card } from '@/components/ui/Card';
+import { Button } from '@/components/ui/Button';
+import { Input, Select } from '@/components/ui/Input';
+import { Badge } from '@/components/ui/Badge';
+import { Modal } from '@/components/ui/Modal';
+import { Skeleton } from '@/components/ui/Skeleton';
+import { useToast } from '@/components/ui/Toast';
+import StatusBadge from '@/components/StatusBadge';
 import { format } from 'date-fns';
-import {
-  RefreshCw,
-  CheckCircle2,
-  XCircle,
-  Loader2,
-  Clock,
-  ToggleLeft,
-  ToggleRight,
-  Plus,
-} from 'lucide-react';
-import { useState } from 'react';
-
-const STATUS_CONFIG: Record<string, { label: string; color: string; dot: string }> = {
-  ACTIVE: { label: 'Active', color: 'text-green-700 bg-green-50 border-green-200', dot: 'bg-green-500' },
-  PENDING: { label: 'Pending', color: 'text-yellow-700 bg-yellow-50 border-yellow-200', dot: 'bg-yellow-500' },
-  ERROR: { label: 'Error', color: 'text-red-700 bg-red-50 border-red-200', dot: 'bg-red-500' },
-  UNSUPPORTED: { label: 'Unsupported', color: 'text-gray-600 bg-gray-50 border-gray-200', dot: 'bg-gray-400' },
-  MANUAL_CONFIGURATION_REQUIRED: {
-    label: 'Manual Config Required',
-    color: 'text-orange-700 bg-orange-50 border-orange-200',
-    dot: 'bg-orange-400',
-  },
-};
-
-function SourceCard({ source }: { source: JobSource }) {
-  const queryClient = useQueryClient();
-  const [scanning, setScanning] = useState(false);
-
-  const scanMutation = useMutation({
-    mutationFn: () => sourcesApi.triggerScan(source.id),
-    onMutate: () => setScanning(true),
-    onSettled: () => {
-      setScanning(false);
-      setTimeout(() => queryClient.invalidateQueries({ queryKey: ['sources'] }), 2000);
-    },
-  });
-
-  const toggleMutation = useMutation({
-    mutationFn: () => sourcesApi.toggleSource(source.id, !source.enabled),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['sources'] }),
-  });
-
-  const cfg = STATUS_CONFIG[source.status] || STATUS_CONFIG.PENDING;
-
-  return (
-    <div
-      className={`bg-white rounded-xl border ${
-        source.enabled ? 'border-gray-200' : 'border-gray-100 opacity-75'
-      } shadow-sm p-5`}
-    >
-      <div className="flex items-start justify-between mb-4">
-        <div className="flex items-center space-x-3">
-          <div className="w-10 h-10 bg-gradient-to-br from-blue-500 to-indigo-600 rounded-lg flex items-center justify-center text-white font-bold text-sm">
-            {source.company.charAt(0)}
-          </div>
-          <div>
-            <h3 className="font-semibold text-gray-900 text-sm">{source.company}</h3>
-            <p className="text-xs text-gray-500 mt-0.5">
-              {source.source_type} · {source.external_company_id}
-            </p>
-          </div>
-        </div>
-        <span
-          className={`inline-flex items-center space-x-1.5 px-2.5 py-1 rounded-full text-xs font-medium border ${cfg.color}`}
-        >
-          <span className={`w-1.5 h-1.5 rounded-full ${cfg.dot}`} />
-          <span>{cfg.label}</span>
-        </span>
-      </div>
-
-      <div className="grid grid-cols-2 gap-3 mb-4">
-        <div className="bg-gray-50 rounded-lg p-3">
-          <p className="text-xs text-gray-500">Jobs Found</p>
-          <p className="text-xl font-bold text-gray-900 mt-0.5">{source.jobs_found ?? 0}</p>
-        </div>
-        <div className="bg-gray-50 rounded-lg p-3">
-          <p className="text-xs text-gray-500">Scan Interval</p>
-          <p className="text-lg font-bold text-gray-900 mt-0.5">{source.scan_interval_minutes}m</p>
-        </div>
-      </div>
-
-      <div className="space-y-1.5 mb-4 text-xs text-gray-500">
-        {source.last_scan_at && (
-          <p className="flex items-center">
-            <Clock className="h-3 w-3 mr-1.5" />
-            Last scan: {format(new Date(source.last_scan_at), 'MMM d, h:mm a')}
-          </p>
-        )}
-        {source.last_success_at && (
-          <p className="flex items-center text-green-600">
-            <CheckCircle2 className="h-3 w-3 mr-1.5" />
-            Last success: {format(new Date(source.last_success_at), 'MMM d, h:mm a')}
-          </p>
-        )}
-        {source.last_error && (
-          <p className="flex items-start text-red-500">
-            <XCircle className="h-3 w-3 mr-1.5 flex-shrink-0 mt-0.5" />
-            <span className="truncate">{source.last_error}</span>
-          </p>
-        )}
-      </div>
-
-      <div className="flex space-x-2 pt-3 border-t border-gray-100">
-        {source.enabled && (
-          <button
-            onClick={() => scanMutation.mutate()}
-            disabled={scanning || scanMutation.isPending}
-            className="flex items-center px-3 py-1.5 text-xs font-medium text-blue-700 bg-blue-50 border border-blue-200 rounded-lg hover:bg-blue-100 disabled:opacity-50 transition-colors"
-          >
-            {scanning ? <Loader2 className="h-3 w-3 mr-1.5 animate-spin" /> : <RefreshCw className="h-3 w-3 mr-1.5" />}
-            Scan Now
-          </button>
-        )}
-        <button
-          onClick={() => toggleMutation.mutate()}
-          disabled={toggleMutation.isPending}
-          className={`flex items-center px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors disabled:opacity-50 ${
-            source.enabled
-              ? 'text-gray-600 bg-gray-50 border-gray-200 hover:bg-gray-100'
-              : 'text-green-700 bg-green-50 border-green-200 hover:bg-green-100'
-          }`}
-        >
-          {source.enabled ? <ToggleRight className="h-3 w-3 mr-1.5" /> : <ToggleLeft className="h-3 w-3 mr-1.5" />}
-          {source.enabled ? 'Disable' : 'Enable'}
-        </button>
-      </div>
-    </div>
-  );
-}
+import { RefreshCw, CheckCircle2, XCircle, Clock, ToggleLeft, ToggleRight, Plus, Trash2, Activity, ShieldAlert } from 'lucide-react';
 
 export default function JobSourcesPage() {
   const queryClient = useQueryClient();
+  const { toast } = useToast();
+  const [statusFilter, setStatusFilter] = useState('ALL');
   const [showAdd, setShowAdd] = useState(false);
+  const [inspectSourceId, setInspectSourceId] = useState<string | null>(null);
+  const [inspectData, setInspectData] = useState<any>(null);
   const [newSource, setNewSource] = useState({
     company: '',
-    source_type: 'LINKEDIN',
-    external_company_id: 'AI Machine Learning Intern|Hyderabad, India',
-    career_url: 'https://www.linkedin.com/jobs/',
+    source_type: 'GREENHOUSE',
+    external_company_id: '',
+    career_url: '',
+    country_focus: 'INDIA',
     scan_interval_minutes: 30,
   });
 
-  const { data: sources = [], isLoading, error } = useQuery({
+  const { data: sources = [], isLoading } = useQuery({
     queryKey: ['sources'],
     queryFn: sourcesApi.getSources,
     refetchInterval: 30000,
   });
 
   const scanAllMutation = useMutation({
-    mutationFn: () => sourcesApi.scanAll(),
+    mutationFn: sourcesApi.scanAll,
+    onSuccess: (res) => {
+      toast({ title: 'Discovery queued', description: `Scanning ${res.queued_count ?? 0} active sources.`, type: 'success' });
+      setTimeout(() => queryClient.invalidateQueries({ queryKey: ['sources'] }), 2500);
+    },
+  });
+
+  const scanOneMutation = useMutation({
+    mutationFn: (id: string) => sourcesApi.triggerScan(id),
     onSuccess: () => {
-      setTimeout(() => queryClient.invalidateQueries({ queryKey: ['sources'] }), 2000);
+      toast({ title: 'Source scan queued', type: 'info' });
+      setTimeout(() => queryClient.invalidateQueries({ queryKey: ['sources'] }), 2500);
+    },
+  });
+
+  const toggleMutation = useMutation({
+    mutationFn: ({ id, enabled }: { id: string; enabled: boolean }) => sourcesApi.toggleSource(id, enabled),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['sources'] }),
+  });
+
+  const deleteMutation = useMutation({
+    mutationFn: (id: string) => sourcesApi.deleteSource(id),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['sources'] });
+      toast({ title: 'Source deleted', type: 'info' });
     },
   });
 
@@ -161,157 +69,292 @@ export default function JobSourcesPage() {
     mutationFn: () => sourcesApi.createSource(newSource),
     onSuccess: () => {
       setShowAdd(false);
-      setNewSource({
-        company: '',
-        source_type: 'LINKEDIN',
-        external_company_id: '',
-        career_url: '',
-        scan_interval_minutes: 30,
-      });
+      setNewSource({ company: '', source_type: 'GREENHOUSE', external_company_id: '', career_url: '', country_focus: 'INDIA', scan_interval_minutes: 30 });
       queryClient.invalidateQueries({ queryKey: ['sources'] });
+      toast({ title: 'Job source added', type: 'success' });
     },
+    onError: (err: any) => toast({ title: 'Failed to add source', description: err.response?.data?.detail, type: 'error' }),
   });
 
-  const activeSources = sources.filter((s) => s.enabled && s.status === 'ACTIVE');
-  const totalJobs = sources.reduce((sum, s) => sum + (s.jobs_found || 0), 0);
+  const summary = useMemo(() => {
+    const counts = { ACTIVE: 0, DEGRADED: 0, RATE_LIMITED: 0, AUTH_REQUIRED: 0, UNAVAILABLE: 0, PAUSED: 0 };
+    let totalJobs = 0;
+    for (const s of sources) {
+      totalJobs += s.jobs_found ?? 0;
+      const eff = !s.enabled ? 'PAUSED' : (s.status || 'ACTIVE').toUpperCase();
+      if (eff === 'ACTIVE') counts.ACTIVE++;
+      else if (eff === 'RATE_LIMITED') counts.RATE_LIMITED++;
+      else if (eff === 'AUTH_REQUIRED') counts.AUTH_REQUIRED++;
+      else if (eff === 'UNAVAILABLE' || eff === 'UNSUPPORTED') counts.UNAVAILABLE++;
+      else if (eff === 'PAUSED' || eff === 'DISABLED') counts.PAUSED++;
+      else counts.DEGRADED++;
+    }
+    return { counts, totalJobs };
+  }, [sources]);
+
+  const filtered = useMemo(() => {
+    return sources.filter((s) => {
+      if (statusFilter === 'ALL') return true;
+      const eff = !s.enabled ? 'PAUSED' : (s.status || 'ACTIVE').toUpperCase();
+      if (statusFilter === 'UNAVAILABLE') return eff === 'UNAVAILABLE' || eff === 'UNSUPPORTED';
+      if (statusFilter === 'PAUSED') return eff === 'PAUSED' || eff === 'DISABLED';
+      if (statusFilter === 'DEGRADED') return eff === 'DEGRADED' || eff === 'ERROR';
+      return eff === statusFilter;
+    });
+  }, [sources, statusFilter]);
+
+  const openHealthLogs = async (sourceId: string) => {
+    setInspectSourceId(sourceId);
+    setInspectData(null);
+    try {
+      const logs = await sourcesApi.getHealthLogs(sourceId);
+      setInspectData(logs);
+    } catch (e: any) {
+      toast({ title: 'Failed to load health telemetry', description: e?.message, type: 'error' });
+    }
+  };
 
   return (
-    <div className="space-y-6 max-w-6xl">
+    <div className="space-y-6 max-w-7xl mx-auto">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold text-gray-900">Job & Internship Discovery Sources</h1>
-          <p className="text-sm text-gray-500 mt-1">
-            {activeSources.length} active sources across Direct Company Career Pages, LinkedIn, Internshala, Naukri, Greenhouse, Lever & Ashby
+          <h1 className="text-2xl font-bold tracking-tight text-[var(--text-primary)]">Job Source Health &amp; Registry</h1>
+          <p className="text-sm text-[var(--text-secondary)] mt-1">
+            {sources.length} configured connectors · {summary.counts.ACTIVE} active · {summary.totalJobs.toLocaleString()} indexed postings
           </p>
         </div>
-
-        <div className="flex items-center space-x-2">
-          <button
-            onClick={() => setShowAdd(!showAdd)}
-            className="inline-flex items-center px-3.5 py-2 bg-white border border-gray-200 text-gray-700 text-sm font-medium rounded-lg hover:bg-gray-50"
-          >
-            <Plus className="h-4 w-4 mr-1.5" />
+        <div className="flex flex-wrap items-center gap-2">
+          <Button variant="secondary" size="sm" onClick={() => setShowAdd(true)} icon={<Plus className="h-3.5 w-3.5" />}>
             Add Source
-          </button>
+          </Button>
+          <Button size="sm" loading={scanAllMutation.isPending} onClick={() => scanAllMutation.mutate()} icon={<RefreshCw className="h-3.5 w-3.5" />}>
+            Scan Active Sources
+          </Button>
+        </div>
+      </div>
+
+      {/* Health Filter Tabs */}
+      <div className="flex flex-wrap gap-2">
+        {[
+          { key: 'ALL', label: `All (${sources.length})` },
+          { key: 'ACTIVE', label: `Active (${summary.counts.ACTIVE})` },
+          { key: 'DEGRADED', label: `Degraded (${summary.counts.DEGRADED})` },
+          { key: 'RATE_LIMITED', label: `Rate-Limited (${summary.counts.RATE_LIMITED})` },
+          { key: 'AUTH_REQUIRED', label: `Auth Required (${summary.counts.AUTH_REQUIRED})` },
+          { key: 'UNAVAILABLE', label: `Unavailable (${summary.counts.UNAVAILABLE})` },
+          { key: 'PAUSED', label: `Paused / Disabled (${summary.counts.PAUSED})` },
+        ].map((tab) => (
           <button
-            onClick={() => scanAllMutation.mutate()}
-            disabled={scanAllMutation.isPending}
-            className="inline-flex items-center px-4 py-2 bg-blue-600 text-white text-sm font-medium rounded-lg hover:bg-blue-700 disabled:opacity-50"
+            key={tab.key}
+            type="button"
+            onClick={() => setStatusFilter(tab.key)}
+            className={`px-3 py-1.5 rounded-lg text-xs font-medium border cursor-pointer transition-colors ${
+              statusFilter === tab.key
+                ? 'bg-indigo-600/20 text-indigo-300 border-indigo-500/35'
+                : 'bg-[var(--bg-elevated)] text-[var(--text-secondary)] border-[var(--border-subtle)]'
+            }`}
           >
-            {scanAllMutation.isPending ? (
-              <Loader2 className="h-4 w-4 mr-2 animate-spin" />
-            ) : (
-              <RefreshCw className="h-4 w-4 mr-2" />
-            )}
-            Scan All Sources Now
+            {tab.label}
           </button>
-        </div>
+        ))}
       </div>
 
-      {showAdd && (
-        <div className="bg-white rounded-xl border border-blue-200 shadow-sm p-5 space-y-4">
-          <h2 className="text-sm font-semibold text-gray-900">Add New Career Page or Platform Search Source</h2>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div>
-              <label className="block text-xs font-medium text-gray-600 mb-1">Source Name / Company</label>
-              <input
-                type="text"
-                placeholder="e.g. LinkedIn AI Interns or OpenAI Careers"
-                value={newSource.company}
-                onChange={(e) => setNewSource((s) => ({ ...s, company: e.target.value }))}
-                className="w-full text-sm border border-gray-200 rounded-lg px-3 py-2"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-gray-600 mb-1">Platform / Connector Type</label>
-              <select
-                value={newSource.source_type}
-                onChange={(e) => setNewSource((s) => ({ ...s, source_type: e.target.value }))}
-                className="w-full text-sm border border-gray-200 rounded-lg px-3 py-2 bg-white"
-              >
-                <option value="LINKEDIN">LINKEDIN (Fresh Jobs & Internships)</option>
-                <option value="INTERNSHALA">INTERNSHALA (Internships & Fresher Roles)</option>
-                <option value="NAUKRI">NAUKRI (India Jobs & Internships)</option>
-                <option value="GREENHOUSE">GREENHOUSE (Direct Company Career Board)</option>
-                <option value="LEVER">LEVER (Direct Company Career Board)</option>
-                <option value="ASHBY">ASHBY (Direct Company Career Board)</option>
-                <option value="DIRECT_CAREER">DIRECT_CAREER (Workday / SmartRecruiters / JSON-LD Career Page)</option>
-              </select>
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-gray-600 mb-1">
-                Board Slug or Query (e.g. `AI Intern|Hyderabad` or `machine-learning-internship` or `openai`)
-              </label>
-              <input
-                type="text"
-                value={newSource.external_company_id}
-                onChange={(e) => setNewSource((s) => ({ ...s, external_company_id: e.target.value }))}
-                className="w-full text-sm border border-gray-200 rounded-lg px-3 py-2"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-gray-600 mb-1">Career Page / Platform URL</label>
-              <input
-                type="url"
-                placeholder="https://..."
-                value={newSource.career_url}
-                onChange={(e) => setNewSource((s) => ({ ...s, career_url: e.target.value }))}
-                className="w-full text-sm border border-gray-200 rounded-lg px-3 py-2"
-              />
-            </div>
-          </div>
-          <div className="flex justify-end space-x-2">
-            <button
-              onClick={() => setShowAdd(false)}
-              className="px-4 py-2 text-xs font-medium text-gray-600 border border-gray-200 rounded-lg"
-            >
-              Cancel
-            </button>
-            <button
-              onClick={() => createMutation.mutate()}
-              disabled={createMutation.isPending || !newSource.company || !newSource.external_company_id}
-              className="px-4 py-2 text-xs font-medium bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:opacity-50"
-            >
-              Save Source
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* Summary */}
-      <div className="grid grid-cols-3 gap-4">
-        <div className="bg-white rounded-xl border border-gray-200 p-4 text-center">
-          <p className="text-2xl font-bold text-gray-900">{activeSources.length}</p>
-          <p className="text-xs text-gray-500 mt-0.5">Active Sources</p>
-        </div>
-        <div className="bg-white rounded-xl border border-gray-200 p-4 text-center">
-          <p className="text-2xl font-bold text-gray-900">{totalJobs.toLocaleString()}</p>
-          <p className="text-xs text-gray-500 mt-0.5">Total Jobs Discovered</p>
-        </div>
-        <div className="bg-white rounded-xl border border-gray-200 p-4 text-center">
-          <p className="text-2xl font-bold text-gray-900">{sources.length}</p>
-          <p className="text-xs text-gray-500 mt-0.5">Configured Sources</p>
-        </div>
-      </div>
-
-      {/* Sources Grid */}
       {isLoading ? (
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
           {Array.from({ length: 6 }).map((_, i) => (
-            <div key={i} className="bg-white rounded-xl border border-gray-200 p-5 animate-pulse h-48" />
+            <Skeleton key={i} className="h-44 w-full" />
           ))}
-        </div>
-      ) : error ? (
-        <div className="bg-red-50 border border-red-200 rounded-xl p-6 text-red-600 text-center">
-          Failed to load sources. Please try again.
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-          {sources.map((source) => (
-            <SourceCard key={source.id} source={source} />
+          {filtered.map((source: JobSource) => (
+            <Card key={source.id} className={`p-5 flex flex-col justify-between gap-4 ${!source.enabled ? 'opacity-75' : ''}`}>
+              <div className="space-y-3">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <h3 className="text-sm font-semibold text-[var(--text-primary)] truncate">{source.company}</h3>
+                    <p className="text-xs text-[var(--text-muted)] truncate mt-0.5">
+                      {source.source_type} · {source.external_company_id}
+                    </p>
+                  </div>
+                  <StatusBadge status={source.status === 'UNAVAILABLE' || source.status === 'UNSUPPORTED' ? source.status : !source.enabled ? 'PAUSED' : source.status} />
+                </div>
+
+                <div className="grid grid-cols-3 gap-2 text-xs">
+                  <div className="p-2 rounded-lg bg-[var(--bg-elevated)] border border-[var(--border-subtle)]">
+                    <p className="text-[var(--text-muted)] text-[10px]">Jobs</p>
+                    <p className="text-base font-bold tabular-nums mt-0.5">{source.jobs_found ?? 0}</p>
+                  </div>
+                  <div className="p-2 rounded-lg bg-[var(--bg-elevated)] border border-[var(--border-subtle)]">
+                    <p className="text-[var(--text-muted)] text-[10px]">Avg Latency</p>
+                    <p className="text-base font-bold tabular-nums mt-0.5">{source.avg_duration_ms ? `${source.avg_duration_ms}ms` : '—'}</p>
+                  </div>
+                  <div className="p-2 rounded-lg bg-[var(--bg-elevated)] border border-[var(--border-subtle)]">
+                    <p className="text-[var(--text-muted)] text-[10px]">Interval</p>
+                    <p className="text-base font-bold tabular-nums mt-0.5">{source.scan_interval_minutes}m</p>
+                  </div>
+                </div>
+
+                <div className="space-y-1 text-xs">
+                  <p className="text-[11px] text-[var(--text-secondary)]">
+                    Method: <strong>{source.integration_method || 'REST_JSON'}</strong> · HTTP: <strong>{source.last_http_status || '—'}</strong>
+                    {source.auth_required && <span className="ml-2 text-amber-400">(Auth Required)</span>}
+                  </p>
+                  {source.access_restrictions && (
+                    <p className="flex items-start gap-1 text-[11px] text-amber-300">
+                      <ShieldAlert className="h-3.5 w-3.5 shrink-0 mt-0.5" />
+                      <span>{source.access_restrictions}</span>
+                    </p>
+                  )}
+                  {source.last_scan_at && (
+                    <p className="flex items-center gap-1.5 text-[var(--text-muted)]">
+                      <Clock className="h-3 w-3 shrink-0" /> Last scan: {format(new Date(source.last_scan_at), 'MMM d, h:mm a')}
+                    </p>
+                  )}
+                  {source.last_success_at && (
+                    <p className="flex items-center gap-1.5 text-emerald-400">
+                      <CheckCircle2 className="h-3 w-3 shrink-0" /> Last success: {format(new Date(source.last_success_at), 'MMM d, h:mm a')}
+                    </p>
+                  )}
+                  {source.last_error && (
+                    <p className="flex items-start gap-1.5 text-red-400 break-words [overflow-wrap:anywhere]">
+                      <XCircle className="h-3.5 w-3.5 shrink-0 mt-0.5" />
+                      <span>{source.last_error}</span>
+                    </p>
+                  )}
+                </div>
+              </div>
+
+              <div className="pt-3 border-t border-[var(--border-subtle)] flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5">
+                  {source.enabled && (
+                    <Button
+                      size="xs"
+                      variant="secondary"
+                      loading={scanOneMutation.isPending}
+                      onClick={() => scanOneMutation.mutate(source.id)}
+                      icon={<RefreshCw className="h-3 w-3" />}
+                    >
+                      Scan
+                    </Button>
+                  )}
+                  <Button
+                    size="xs"
+                    variant="ghost"
+                    onClick={() => openHealthLogs(source.id)}
+                    icon={<Activity className="h-3.5 w-3.5 text-[#4C8DFF]" />}
+                  >
+                    Logs
+                  </Button>
+                  <Button
+                    size="xs"
+                    variant="ghost"
+                    onClick={() => toggleMutation.mutate({ id: source.id, enabled: !source.enabled })}
+                    icon={source.enabled ? <ToggleRight className="h-3.5 w-3.5 text-emerald-400" /> : <ToggleLeft className="h-3.5 w-3.5" />}
+                  >
+                    {source.enabled ? 'Disable' : 'Enable'}
+                  </Button>
+                </div>
+                <Button size="xs" variant="ghost" aria-label="Delete source" onClick={() => deleteMutation.mutate(source.id)}>
+                  <Trash2 className="h-3.5 w-3.5 text-red-400" />
+                </Button>
+              </div>
+            </Card>
           ))}
         </div>
       )}
+
+      {/* Add Source Modal */}
+      <Modal
+        open={showAdd}
+        onClose={() => setShowAdd(false)}
+        title="Add Job Source"
+        description="Connect a Greenhouse, Lever, Ashby, Direct Career, or Internshala feed."
+        footer={
+          <>
+            <Button variant="secondary" size="sm" onClick={() => setShowAdd(false)}>
+              Cancel
+            </Button>
+            <Button
+              size="sm"
+              loading={createMutation.isPending}
+              onClick={() => createMutation.mutate()}
+              disabled={!newSource.company.trim() || !newSource.external_company_id.trim()}
+            >
+              Add Source
+            </Button>
+          </>
+        }
+      >
+        <div className="space-y-3">
+          <Input label="Company Name" placeholder="e.g. Linear" value={newSource.company} onChange={(e) => setNewSource((s) => ({ ...s, company: e.target.value }))} />
+          <Select label="Connector Type" value={newSource.source_type} onChange={(e) => setNewSource((s) => ({ ...s, source_type: e.target.value }))}>
+            <option value="GREENHOUSE">GREENHOUSE</option>
+            <option value="LEVER">LEVER</option>
+            <option value="ASHBY">ASHBY</option>
+            <option value="SMARTRECRUITERS">SMARTRECRUITERS</option>
+            <option value="WORKABLE">WORKABLE</option>
+            <option value="RECRUITEE">RECRUITEE</option>
+            <option value="WORKDAY">WORKDAY</option>
+            <option value="PINPOINT">PINPOINT</option>
+            <option value="BAMBOOHR">BAMBOOHR</option>
+            <option value="REMOTIVE">REMOTIVE</option>
+            <option value="HIMALAYAS">HIMALAYAS</option>
+            <option value="ARBEITNOW">ARBEITNOW</option>
+            <option value="DIRECT_CAREER">DIRECT_CAREER</option>
+            <option value="INTERNSHALA">INTERNSHALA</option>
+            <option value="LINKEDIN">LINKEDIN</option>
+          </Select>
+          <Input
+            label="Board Slug / Query ID"
+            placeholder="e.g. linear or AI Machine Learning Intern|India"
+            value={newSource.external_company_id}
+            onChange={(e) => setNewSource((s) => ({ ...s, external_company_id: e.target.value }))}
+          />
+          <Input
+            label="Career Page URL"
+            placeholder="https://boards.greenhouse.io/..."
+            value={newSource.career_url}
+            onChange={(e) => setNewSource((s) => ({ ...s, career_url: e.target.value }))}
+          />
+        </div>
+      </Modal>
+
+      {/* Health Telemetry Modal */}
+      <Modal
+        open={!!inspectSourceId}
+        onClose={() => { setInspectSourceId(null); setInspectData(null); }}
+        title={inspectData ? `Source Telemetry: ${inspectData.company}` : 'Loading Source Telemetry...'}
+        maxWidth="max-w-2xl"
+        footer={<Button variant="secondary" size="sm" onClick={() => setInspectSourceId(null)}>Close</Button>}
+      >
+        {inspectData && (
+          <div className="space-y-4 text-xs">
+            <div className="grid grid-cols-4 gap-2">
+              <div className="p-2.5 rounded-lg bg-[var(--bg-elevated)]"><span className="text-[var(--text-muted)] block">Total Scans</span><strong>{inspectData.total_scans}</strong></div>
+              <div className="p-2.5 rounded-lg bg-[var(--bg-elevated)]"><span className="text-[var(--text-muted)] block">Errors</span><strong>{inspectData.error_count}</strong></div>
+              <div className="p-2.5 rounded-lg bg-[var(--bg-elevated)]"><span className="text-[var(--text-muted)] block">Error Rate</span><strong>{inspectData.error_rate_pct}%</strong></div>
+              <div className="p-2.5 rounded-lg bg-[var(--bg-elevated)]"><span className="text-[var(--text-muted)] block">Avg Latency</span><strong>{inspectData.avg_duration_ms || '—'} ms</strong></div>
+            </div>
+            <div className="space-y-2 max-h-64 overflow-y-auto">
+              {(inspectData.logs || []).length === 0 ? (
+                <p className="text-[var(--text-muted)]">No scan telemetry logs recorded yet.</p>
+              ) : (
+                inspectData.logs.map((lg: any) => (
+                  <div key={lg.id} className="p-2.5 rounded-lg bg-[var(--bg-elevated)] border border-[var(--border-subtle)] flex items-center justify-between gap-2">
+                    <div>
+                      <span className="font-semibold text-[var(--text-primary)]">{lg.status}</span>
+                      <span className="text-[var(--text-muted)] ml-2">HTTP {lg.http_status || '—'} · {lg.duration_ms}ms · +{lg.new_jobs} new ({lg.jobs_found} found)</span>
+                      {lg.error_detail && <p className="text-red-400 mt-0.5 break-all">{lg.error_detail}</p>}
+                    </div>
+                    <span className="text-[10px] text-[var(--text-muted)] shrink-0">{new Date(lg.scanned_at).toLocaleString()}</span>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        )}
+      </Modal>
     </div>
   );
 }

@@ -157,6 +157,11 @@ def oauth_callback(
             connection.status = "CONNECTED"
 
         db.commit()
+        try:
+            from workers.gmail_tasks import sync_gmail_connection
+            sync_gmail_connection.delay(str(connection.id))
+        except Exception:
+            pass
         return RedirectResponse(url=f"{FRONTEND_URL}/gmail?connected=true")
 
     except HTTPException:
@@ -226,3 +231,176 @@ def disconnect_gmail(
     connection.encrypted_refresh_token = ""
     db.commit()
     return {"message": "Gmail disconnected successfully"}
+
+
+@router.post("/sync")
+def sync_gmail_now(
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(auth.get_current_user),
+):
+    connection = db.query(models.GmailConnection).filter(
+        models.GmailConnection.user_id == current_user.id,
+        models.GmailConnection.status == "CONNECTED",
+    ).first()
+    if not connection:
+        raise HTTPException(status_code=400, detail="Gmail is not connected. Connect your Gmail account first.")
+
+    try:
+        from services.gmail_service import GmailService
+        from services.email_intelligence import EmailIntelligenceService
+        gmail_service = GmailService(db, connection)
+        new_messages, new_history_id = gmail_service.fetch_new_messages(limit=25)
+        intel = EmailIntelligenceService(db)
+        synced = 0
+        for msg_data in new_messages:
+            intel.classify_and_match(msg_data, connection)
+            synced += 1
+        if new_history_id:
+            connection.last_history_id = str(new_history_id)
+        connection.last_sync_at = datetime.datetime.utcnow()
+        db.commit()
+        return {
+            "status": "SYNCED",
+            "synced_count": synced,
+            "last_sync_at": connection.last_sync_at,
+        }
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Gmail sync failed: {str(e)}")
+
+
+@router.get("/emails")
+def list_gmail_emails(
+    classification: str = None,
+    limit: int = 50,
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(auth.get_current_user),
+):
+    conn_ids = [
+        c.id for c in db.query(models.GmailConnection).filter(models.GmailConnection.user_id == current_user.id).all()
+    ]
+    if not conn_ids:
+        return []
+    q = db.query(models.Email).filter(models.Email.gmail_connection_id.in_(conn_ids))
+    if classification and classification != "ALL":
+        q = q.filter(models.Email.classification == classification)
+    emails = q.order_by(models.Email.received_at.desc()).limit(limit).all()
+    return [
+        {
+            "id": str(e.id),
+            "provider_message_id": e.provider_message_id,
+            "thread_id": e.thread_id,
+            "sender": e.sender,
+            "sender_domain": e.sender_domain,
+            "subject": e.subject,
+            "snippet": e.snippet,
+            "received_at": e.received_at,
+            "classification": e.classification or "UNKNOWN",
+            "classification_confidence": e.classification_confidence or 0.0,
+            "application_id": str(e.application_id) if e.application_id else None,
+            "job_id": str(e.job_id) if e.job_id else None,
+            "is_read": bool(e.is_read),
+        }
+        for e in emails
+    ]
+
+
+@router.get("/interviews")
+def list_interviews(
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(auth.get_current_user),
+):
+    rows = (
+        db.query(models.Interview)
+        .join(models.Application, models.Interview.application_id == models.Application.id)
+        .filter(models.Application.user_id == current_user.id)
+        .order_by(models.Interview.scheduled_at.asc().nullslast(), models.Interview.created_at.desc())
+        .all()
+    )
+    res = []
+    for iv in rows:
+        job = iv.application.job if iv.application else None
+        res.append({
+            "id": str(iv.id),
+            "application_id": str(iv.application_id),
+            "title": iv.title or (f"Interview — {job.title}" if job else "Interview"),
+            "company": job.company if job else None,
+            "job_title": job.title if job else None,
+            "scheduled_at": iv.scheduled_at,
+            "timezone": iv.timezone,
+            "meeting_url": iv.meeting_url,
+            "platform": iv.platform,
+            "interviewer": iv.interviewer,
+            "status": iv.status,
+            "created_at": iv.created_at,
+        })
+    return res
+
+
+@router.patch("/interviews/{interview_id}")
+def update_interview_status(
+    interview_id: str,
+    status: str,
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(auth.get_current_user),
+):
+    iv = (
+        db.query(models.Interview)
+        .join(models.Application, models.Interview.application_id == models.Application.id)
+        .filter(models.Interview.id == interview_id, models.Application.user_id == current_user.id)
+        .first()
+    )
+    if not iv:
+        raise HTTPException(status_code=404, detail="Interview not found")
+    iv.status = status.upper()
+    db.commit()
+    return {"id": str(iv.id), "status": iv.status}
+
+
+@router.get("/assessments")
+def list_assessments(
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(auth.get_current_user),
+):
+    rows = (
+        db.query(models.Assessment)
+        .join(models.Application, models.Assessment.application_id == models.Application.id)
+        .filter(models.Application.user_id == current_user.id)
+        .order_by(models.Assessment.deadline.asc().nullslast(), models.Assessment.created_at.desc())
+        .all()
+    )
+    res = []
+    for a in rows:
+        job = a.application.job if a.application else None
+        res.append({
+            "id": str(a.id),
+            "application_id": str(a.application_id),
+            "company": job.company if job else None,
+            "job_title": job.title if job else None,
+            "platform": a.platform,
+            "url": a.url,
+            "deadline": a.deadline,
+            "status": a.status,
+            "instructions_summary": a.instructions_summary,
+            "created_at": a.created_at,
+        })
+    return res
+
+
+@router.patch("/assessments/{assessment_id}")
+def update_assessment_status(
+    assessment_id: str,
+    status: str,
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(auth.get_current_user),
+):
+    a = (
+        db.query(models.Assessment)
+        .join(models.Application, models.Assessment.application_id == models.Application.id)
+        .filter(models.Assessment.id == assessment_id, models.Application.user_id == current_user.id)
+        .first()
+    )
+    if not a:
+        raise HTTPException(status_code=404, detail="Assessment not found")
+    a.status = status.upper()
+    db.commit()
+    return {"id": str(a.id), "status": a.status}

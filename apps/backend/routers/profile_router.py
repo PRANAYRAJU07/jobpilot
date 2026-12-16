@@ -32,6 +32,15 @@ class ProfileUpdate(BaseModel):
     whatsapp_alerts_enabled: Optional[bool] = None
     fresh_jobs_only: Optional[bool] = None
     max_job_age_hours: Optional[int] = None
+    headline: Optional[str] = None
+    salary_expectation: Optional[str] = None
+    experience_summary: Optional[List[dict]] = None
+    excluded_companies: Optional[List[str]] = None
+
+
+class ProjectCreate(BaseModel):
+    title: str
+    description: str
 
 
 class SkillCreate(BaseModel):
@@ -75,6 +84,21 @@ def update_profile(
     else:
         for key, value in payload.items():
             setattr(profile, key, value)
+
+    pref = db.query(models.NotificationPreference).filter_by(user_id=current_user.id).first()
+    if pref:
+        if "alert_email" in payload:
+            pref.alert_email = payload["alert_email"]
+        if "whatsapp_number" in payload:
+            pref.whatsapp_number = payload["whatsapp_number"]
+        if "email_alerts_enabled" in payload:
+            pref.email_enabled = payload["email_alerts_enabled"]
+        if "whatsapp_alerts_enabled" in payload:
+            pref.whatsapp_enabled = payload["whatsapp_alerts_enabled"]
+        if "min_match_score" in payload and payload["min_match_score"] is not None:
+            pref.min_match_score_threshold = payload["min_match_score"]
+        if "fresh_jobs_only" in payload and payload["fresh_jobs_only"] is not None:
+            pref.fresh_only_alerts = payload["fresh_jobs_only"]
 
     db.commit()
     db.refresh(profile)
@@ -193,6 +217,48 @@ def get_profile_projects(current_user: models.User = Depends(auth.get_current_us
         }
         for p in projects
     ]
+
+
+@router.post("/projects")
+@router.post("/projects/")
+def add_profile_project(
+    project_in: ProjectCreate,
+    current_user: models.User = Depends(auth.get_current_user),
+    db: Session = Depends(get_db)
+):
+    profile = db.query(models.CandidateProfile).filter(models.CandidateProfile.user_id == current_user.id).first()
+    if not profile:
+        raise HTTPException(status_code=400, detail="Create a profile or upload a resume first")
+    title = project_in.title.strip()
+    desc = project_in.description.strip()
+    if not title or not desc:
+        raise HTTPException(status_code=400, detail="Project title and description are required")
+    proj = models.CandidateProject(profile_id=profile.id, title=title, description=desc)
+    db.add(proj)
+    db.commit()
+    db.refresh(proj)
+    return {"id": str(proj.id), "profile_id": str(proj.profile_id), "title": proj.title, "description": proj.description}
+
+
+@router.delete("/projects/{project_id}")
+def delete_profile_project(
+    project_id: str,
+    current_user: models.User = Depends(auth.get_current_user),
+    db: Session = Depends(get_db)
+):
+    profile = db.query(models.CandidateProfile).filter(models.CandidateProfile.user_id == current_user.id).first()
+    if not profile:
+        raise HTTPException(status_code=404, detail="Profile not found")
+    proj = db.query(models.CandidateProject).filter(
+        models.CandidateProject.id == project_id,
+        models.CandidateProject.profile_id == profile.id,
+    ).first()
+    if not proj:
+        raise HTTPException(status_code=404, detail="Project not found")
+    db.query(models.CandidateClaim).filter(models.CandidateClaim.project_evidence_id == proj.id).delete()
+    db.delete(proj)
+    db.commit()
+    return {"status": "DELETED", "project_id": project_id}
 
 
 @router.post("/re-match")

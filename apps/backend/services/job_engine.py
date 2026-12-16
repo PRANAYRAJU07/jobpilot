@@ -353,6 +353,32 @@ class JobEngineService:
             "cross_validation_passed": cross_validation_passed,
         }
 
+    def _upsert_user_match(
+        self,
+        user_id,
+        job_id,
+        eligibility: str,
+        match_data: Dict[str, Any],
+    ):
+        existing = self.db.query(models.UserJobMatch).filter_by(user_id=user_id, job_id=job_id).first()
+        score = int(match_data.get("relevance_score") or 0)
+        passed = bool(match_data.get("cross_validation_passed"))
+        if existing:
+            existing.relevance_score = score
+            existing.eligibility_status = eligibility
+            existing.cross_validation_passed = passed
+            existing.match_analysis = match_data
+            existing.updated_at = datetime.utcnow()
+        else:
+            self.db.add(models.UserJobMatch(
+                user_id=user_id,
+                job_id=job_id,
+                relevance_score=score,
+                eligibility_status=eligibility,
+                cross_validation_passed=passed,
+                match_analysis=match_data,
+            ))
+
     def process_new_job(
         self,
         job_id: str,
@@ -379,49 +405,63 @@ class JobEngineService:
         job.is_genuine = requirements["is_genuine"]
         job.genuineness_score = requirements["genuineness_score"]
 
-        # 2. Match against candidate profile
-        profile = candidate_profile or self.db.query(models.CandidateProfile).first()
-        if not profile:
+        # 2. Evaluate against target profile OR all user profiles (multi-user fan-out)
+        profiles = [candidate_profile] if candidate_profile else self.db.query(models.CandidateProfile).all()
+        if not profiles:
             logger.warning("No candidate profile found for matching.")
             job.status = "ANALYZED_NO_PROFILE"
             if auto_commit:
                 self.db.commit()
             return {"status": "ANALYZED_NO_PROFILE", "alert_dispatched": False}
 
-        max_age = profile.max_job_age_hours or 72
-        job.is_fresh = self.compute_freshness(job, max_age_hours=max_age)
+        alert_dispatched_any = False
+        last_alert_result = None
+        primary_match_data = None
+        primary_eligibility = "DISCOVERED"
 
-        # 3. Check Eligibility (Genuineness + Domain Suitability + Seniority)
-        eligibility = self.check_eligibility(requirements, profile, job=job)
-        match_data = self.calculate_match(requirements, profile, job=job)
+        for idx, profile in enumerate(profiles):
+            max_age = profile.max_job_age_hours or 72
+            job.is_fresh = self.compute_freshness(job, max_age_hours=max_age)
 
-        new_raw_jd = dict(job.raw_jd) if isinstance(job.raw_jd, dict) else {}
-        new_raw_jd["match_analysis"] = match_data
-        new_raw_jd["eligibility_status"] = eligibility
-        job.raw_jd = new_raw_jd
+            eligibility = self.check_eligibility(requirements, profile, job=job)
+            match_data = self.calculate_match(requirements, profile, job=job)
+            self._upsert_user_match(profile.user_id, job.id, eligibility, match_data)
 
-        alert_dispatched = False
-        alert_result = None
+            if idx == 0:
+                primary_match_data = match_data
+                primary_eligibility = eligibility
 
-        if eligibility == "ELIGIBLE":
-            job.status = "MATCHED"
-            # Check if cross-validation passed and job is fresh enough for alert
-            fresh_ok = job.is_fresh if (profile.fresh_jobs_only if profile.fresh_jobs_only is not None else True) else True
-            if send_alerts and match_data.get("cross_validation_passed") and fresh_ok:
-                dispatcher = AlertDispatcherService(self.db)
-                alert_result = dispatcher.dispatch_job_match_alert(job, profile, match_data)
-                alert_dispatched = bool(alert_result and alert_result.get("sent"))
-        else:
-            job.status = eligibility
+            if eligibility == "ELIGIBLE":
+                fresh_ok = job.is_fresh if (profile.fresh_jobs_only if profile.fresh_jobs_only is not None else True) else True
+                pref = self.db.query(models.NotificationPreference).filter_by(user_id=profile.user_id).first()
+                min_threshold = (
+                    (pref.min_match_score_threshold if pref and pref.min_match_score_threshold is not None else None)
+                    or profile.min_match_score
+                    or 60
+                )
+                score_ok = (match_data.get("relevance_score") or 0) >= min_threshold
+                if send_alerts and match_data.get("cross_validation_passed") and fresh_ok and score_ok:
+                    dispatcher = AlertDispatcherService(self.db)
+                    alert_res = dispatcher.dispatch_job_match_alert(job, profile, match_data)
+                    if alert_res and alert_res.get("sent"):
+                        alert_dispatched_any = True
+                        last_alert_result = alert_res
+
+        if primary_match_data is not None:
+            new_raw_jd = dict(job.raw_jd) if isinstance(job.raw_jd, dict) else {}
+            new_raw_jd["match_analysis"] = primary_match_data
+            new_raw_jd["eligibility_status"] = primary_eligibility
+            job.raw_jd = new_raw_jd
+            job.status = "MATCHED" if primary_eligibility == "ELIGIBLE" else primary_eligibility
 
         if auto_commit:
             self.db.commit()
         return {
             "status": job.status,
-            "relevance_score": match_data.get("relevance_score"),
-            "cross_validation_passed": match_data.get("cross_validation_passed"),
-            "alert_dispatched": alert_dispatched,
-            "alert_result": alert_result,
+            "relevance_score": (primary_match_data or {}).get("relevance_score"),
+            "cross_validation_passed": (primary_match_data or {}).get("cross_validation_passed"),
+            "alert_dispatched": alert_dispatched_any,
+            "alert_result": last_alert_result,
         }
 
     def re_evaluate_all_jobs_for_profile(

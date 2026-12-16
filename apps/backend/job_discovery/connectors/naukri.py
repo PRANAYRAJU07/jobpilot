@@ -20,13 +20,19 @@ class NaukriConnector(JobSourceConnector):
         else:
             keywords, location = query_spec.strip(), "india"
 
-        api_jobs = self._try_naukri_api(keywords, location)
+        api_jobs, api_err = self._try_naukri_api(keywords, location)
         if api_jobs:
             return api_jobs
 
-        return self._try_naukri_html(keywords, location)
+        html_jobs, html_err = self._try_naukri_html(keywords, location)
+        if html_jobs:
+            return html_jobs
 
-    def _try_naukri_api(self, keywords: str, location: str) -> List[Dict[str, Any]]:
+        if api_err or html_err:
+            raise RuntimeError(f"Naukri source unavailable ({api_err or html_err}); bot/rate-limit protection active.")
+        return []
+
+    def _try_naukri_api(self, keywords: str, location: str):
         api_url = (
             f"https://www.naukri.com/jobapi/v3/search"
             f"?noOfResults=25&urlType=search_by_key_loc&searchType=adv"
@@ -41,7 +47,7 @@ class NaukriConnector(JobSourceConnector):
         try:
             resp = self.client.get(api_url, headers=headers, timeout=15.0)
             if resp.status_code != 200:
-                return []
+                return [], f"API HTTP {resp.status_code}"
             data = resp.json()
             job_details = data.get("jobDetails") or []
             normalized = []
@@ -79,18 +85,18 @@ class NaukriConnector(JobSourceConnector):
                     "is_fresh": is_job_fresh(posted_at, max_age_hours=72),
                     "raw_jd": jd,
                 })
-            return normalized
-        except Exception:
-            return []
+            return normalized, None
+        except Exception as e:
+            return [], str(e)
 
-    def _try_naukri_html(self, keywords: str, location: str) -> List[Dict[str, Any]]:
+    def _try_naukri_html(self, keywords: str, location: str):
         slug_kw = keywords.lower().replace(" ", "-")
         slug_loc = location.lower().replace(" ", "-")
         page_url = self.career_url or f"https://www.naukri.com/{slug_kw}-jobs-in-{slug_loc}?freshness=3"
         try:
             resp = self.client.get(page_url, timeout=15.0)
             if resp.status_code != 200:
-                return []
+                return [], f"HTML HTTP {resp.status_code}"
             soup = BeautifulSoup(resp.text, "html.parser")
             normalized = []
             for script in soup.find_all("script", type="application/ld+json"):
@@ -119,6 +125,6 @@ class NaukriConnector(JobSourceConnector):
                         "is_fresh": True,
                         "raw_jd": item,
                     })
-            return normalized
-        except Exception:
-            return []
+            return normalized, None
+        except Exception as e:
+            return [], str(e)

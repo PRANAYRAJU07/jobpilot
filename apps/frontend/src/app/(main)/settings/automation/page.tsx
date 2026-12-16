@@ -1,67 +1,162 @@
 'use client';
 
 import Link from 'next/link';
-import { ArrowLeft, Cpu, ShieldOff, Clock, AlertTriangle } from 'lucide-react';
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { sourcesApi } from '@/lib/api/sources';
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/Card';
+import { Button } from '@/components/ui/Button';
+import { Badge } from '@/components/ui/Badge';
+import { Skeleton } from '@/components/ui/Skeleton';
+import { useToast } from '@/components/ui/Toast';
+import { ArrowLeft, ShieldAlert, Play, Pause, AlertOctagon } from 'lucide-react';
 
 export default function AutomationSettingsPage() {
+  const queryClient = useQueryClient();
+  const { toast } = useToast();
+
+  const { data: status, isLoading } = useQuery({
+    queryKey: ['automation-status'],
+    queryFn: sourcesApi.getAutomationStatus,
+  });
+
+  const controlMutation = useMutation({
+    mutationFn: (action: string) => sourcesApi.controlAutomation(action),
+    onSuccess: (next, action) => {
+      queryClient.setQueryData(['automation-status'], next);
+      toast({
+        title: 'Automation state updated',
+        description: `Executed ${action.replace(/_/g, ' ')}.`,
+        type: action === 'emergency_reset' ? 'info' : 'success',
+      });
+    },
+    onError: (err: any) => toast({ title: 'Command failed', description: err.response?.data?.detail, type: 'error' }),
+  });
+
+  if (isLoading) {
+    return (
+      <div className="max-w-3xl mx-auto space-y-4">
+        <Skeleton className="h-8 w-44" />
+        <Skeleton className="h-56 w-full" />
+      </div>
+    );
+  }
+
   return (
-    <div className="space-y-6 max-w-2xl">
-      <Link href="/settings" className="inline-flex items-center text-sm text-gray-500 hover:text-gray-700">
+    <div className="space-y-6 max-w-3xl mx-auto">
+      <Link href="/settings" className="inline-flex items-center text-sm text-[var(--text-secondary)] hover:text-[var(--text-primary)]">
         <ArrowLeft className="h-4 w-4 mr-1.5" />
         Back to Settings
       </Link>
 
       <div>
-        <h1 className="text-2xl font-bold text-gray-900">Automation</h1>
-        <p className="text-sm text-gray-500 mt-1">Control the automated application system</p>
+        <h1 className="text-2xl font-bold tracking-tight text-[var(--text-primary)]">Automation &amp; Safety Controls</h1>
+        <p className="text-sm text-[var(--text-secondary)] mt-1">
+          Live Redis-backed circuit breakers for background discovery and Playwright browser submissions.
+        </p>
       </div>
 
-      <div className="bg-yellow-50 border border-yellow-200 rounded-xl p-4 flex items-start space-x-3">
-        <AlertTriangle className="h-5 w-5 text-yellow-600 flex-shrink-0 mt-0.5" />
-        <div>
-          <p className="text-sm font-semibold text-yellow-800">Automation Disabled — Phase 16</p>
-          <p className="text-sm text-yellow-700 mt-0.5">Automated application submission is not enabled in this phase. The system is in discovery and matching mode only. No applications will be submitted without explicit user approval.</p>
-        </div>
-      </div>
+      <Card className="border-indigo-500/30 bg-indigo-500/[0.06]">
+        <CardContent className="flex items-start gap-3">
+          <ShieldAlert className="h-5 w-5 text-indigo-400 shrink-0 mt-0.5" />
+          <div className="text-xs text-[var(--text-secondary)] space-y-1">
+            <p className="text-sm font-semibold text-[var(--text-primary)]">Explicit Authorization Enforced</p>
+            <p>
+              JobPilot never submits external job applications silently. Every automated Playwright run requires explicit user confirmation in the Apply modal or Approval workflow.
+            </p>
+          </div>
+        </CardContent>
+      </Card>
 
-      <div className="bg-white rounded-xl border border-gray-200 shadow-sm p-6 space-y-4">
-        <h2 className="font-semibold text-gray-900">System Status</h2>
-        <div className="space-y-3">
-          {[
-            { label: 'Job Discovery', status: 'Running', color: 'bg-green-100 text-green-700' },
-            { label: 'JD Analysis', status: 'Running', color: 'bg-green-100 text-green-700' },
-            { label: 'Eligibility Matching', status: 'Running', color: 'bg-green-100 text-green-700' },
-            { label: 'Application Submission', status: 'Disabled', color: 'bg-gray-100 text-gray-500' },
-            { label: 'Auto-Submit', status: 'Disabled', color: 'bg-gray-100 text-gray-500' },
-          ].map((item) => (
-            <div key={item.label} className="flex items-center justify-between">
-              <span className="text-sm text-gray-700">{item.label}</span>
-              <span className={`text-xs px-2.5 py-1 rounded-full font-medium ${item.color}`}>{item.status}</span>
+      {/* Live System Status */}
+      <Card>
+        <CardHeader>
+          <CardTitle>Live Subsystem Status</CardTitle>
+        </CardHeader>
+        <CardContent className="space-y-3">
+          <div className="flex items-center justify-between p-3 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)]">
+            <span className="text-sm font-medium">Scheduled Job Discovery (Celery Beat)</span>
+            <Badge variant={status?.discovery_paused ? 'warning' : 'success'} dot>
+              {status?.discovery_paused ? 'Paused' : 'Running'}
+            </Badge>
+          </div>
+          <div className="flex items-center justify-between p-3 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)]">
+            <span className="text-sm font-medium">Playwright Submission Queue (`browser.application`)</span>
+            <Badge variant={status?.applications_paused ? 'danger' : 'success'} dot>
+              {status?.applications_paused ? 'Halted' : 'Armed (Confirmation Required)'}
+            </Badge>
+          </div>
+          <div className="flex items-center justify-between p-3 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)]">
+            <span className="text-sm font-medium">User Daily Application Limit</span>
+            <Badge variant="info">{status?.daily_application_limit ?? 10} / day</Badge>
+          </div>
+        </CardContent>
+      </Card>
+
+      {/* Working Kill Switches */}
+      <Card>
+        <CardHeader>
+          <CardTitle>Kill Switches</CardTitle>
+        </CardHeader>
+        <CardContent className="space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-3 p-4 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)]">
+            <div>
+              <p className="text-sm font-medium text-[var(--text-primary)]">
+                {status?.discovery_paused ? 'Resume Job Discovery' : 'Pause All Discovery'}
+              </p>
+              <p className="text-xs text-[var(--text-secondary)]">
+                Pause or resume Celery Beat scheduled source scans across all connectors.
+              </p>
             </div>
-          ))}
-        </div>
-      </div>
+            <Button
+              size="sm"
+              variant={status?.discovery_paused ? 'success' : 'secondary'}
+              loading={controlMutation.isPending}
+              onClick={() => controlMutation.mutate(status?.discovery_paused ? 'resume_discovery' : 'stop_discovery')}
+              icon={status?.discovery_paused ? <Play className="h-3.5 w-3.5" /> : <Pause className="h-3.5 w-3.5" />}
+            >
+              {status?.discovery_paused ? 'Resume Discovery' : 'Pause Discovery'}
+            </Button>
+          </div>
 
-      <div className="bg-white rounded-xl border border-gray-200 shadow-sm p-6">
-        <h2 className="font-semibold text-gray-900 mb-4">Kill Switches</h2>
-        <div className="space-y-3">
-          {[
-            { label: 'Stop All Discovery', description: 'Pause Celery Beat from scheduling new source scans' },
-            { label: 'Stop All Applications', description: 'Immediately halt any in-progress application submissions' },
-            { label: 'Emergency Reset', description: 'Reset all application states to safe stopped condition' },
-          ].map((item) => (
-            <div key={item.label} className="flex items-start justify-between p-4 bg-gray-50 rounded-lg">
-              <div>
-                <p className="text-sm font-medium text-gray-800">{item.label}</p>
-                <p className="text-xs text-gray-500 mt-0.5">{item.description}</p>
-              </div>
-              <button className="ml-4 flex-shrink-0 px-3 py-1.5 text-xs text-red-600 border border-red-200 bg-red-50 rounded-lg hover:bg-red-100 transition-colors">
-                Trigger
-              </button>
+          <div className="flex flex-wrap items-center justify-between gap-3 p-4 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)]">
+            <div>
+              <p className="text-sm font-medium text-[var(--text-primary)]">
+                {status?.applications_paused ? 'Arm Application Worker' : 'Halt Automated Applications'}
+              </p>
+              <p className="text-xs text-[var(--text-secondary)]">
+                Blocks any new automated external submissions from entering the browser worker queue.
+              </p>
             </div>
-          ))}
-        </div>
-      </div>
+            <Button
+              size="sm"
+              variant={status?.applications_paused ? 'success' : 'danger'}
+              loading={controlMutation.isPending}
+              onClick={() => controlMutation.mutate(status?.applications_paused ? 'resume_applications' : 'stop_applications')}
+              icon={status?.applications_paused ? <Play className="h-3.5 w-3.5" /> : <Pause className="h-3.5 w-3.5" />}
+            >
+              {status?.applications_paused ? 'Arm Worker' : 'Halt Submissions'}
+            </Button>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-3 p-4 rounded-xl bg-red-500/10 border border-red-500/25">
+            <div>
+              <p className="text-sm font-medium text-red-300">Emergency Reset</p>
+              <p className="text-xs text-red-200/80">
+                Immediately pauses discovery + submissions and moves all in-flight applications to PAUSED.
+              </p>
+            </div>
+            <Button
+              size="sm"
+              variant="danger"
+              loading={controlMutation.isPending}
+              onClick={() => controlMutation.mutate('emergency_reset')}
+              icon={<AlertOctagon className="h-3.5 w-3.5" />}
+            >
+              Emergency Reset
+            </Button>
+          </div>
+        </CardContent>
+      </Card>
     </div>
   );
 }

@@ -6,7 +6,10 @@ import auth
 from pydantic import BaseModel
 from typing import Optional
 from datetime import datetime
+import os
+import re
 import uuid
+from fastapi.encoders import jsonable_encoder
 
 router = APIRouter()
 
@@ -163,7 +166,10 @@ def get_preferences(
         db.add(pref)
         db.commit()
         db.refresh(pref)
-    return pref
+    data = jsonable_encoder(pref)
+    data["user_login_email"] = current_user.email
+    data["smtp_configured"] = bool(os.getenv("SMTP_USER") and os.getenv("SMTP_PASSWORD"))
+    return data
 
 
 @router.put("/preferences")
@@ -178,6 +184,12 @@ def update_preferences(
         db.add(pref)
 
     updates = update.dict(exclude_unset=True)
+    if "alert_email" in updates and updates["alert_email"] is not None:
+        clean_email = updates["alert_email"].strip()
+        if clean_email and not re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", clean_email):
+            raise HTTPException(status_code=400, detail="Please enter a valid notification email address.")
+        updates["alert_email"] = clean_email or current_user.email
+
     for key, value in updates.items():
         setattr(pref, key, value)
 
@@ -199,7 +211,10 @@ def update_preferences(
 
     db.commit()
     db.refresh(pref)
-    return pref
+    data = jsonable_encoder(pref)
+    data["user_login_email"] = current_user.email
+    data["smtp_configured"] = bool(os.getenv("SMTP_USER") and os.getenv("SMTP_PASSWORD"))
+    return data
 
 
 @router.post("/test-alert")
